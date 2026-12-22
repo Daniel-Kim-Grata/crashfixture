@@ -69,6 +69,27 @@ The second check catches aliases that become detectable only after JSON exists,
 such as case variants on a case-insensitive volume. These checks are not atomic:
 do not change the output paths or their aliases while the CLI is running.
 
+## Run your own adapter
+
+From the source checkout above, try the [queued report worker](examples/retry_job/worker.py)
+with the same CLI exit codes and reports. This option is new since `0.1.0a1`.
+
+```sh
+.venv/bin/python -m crashfixture run --boundary after_effect \
+  --json artifacts/job.json --junit artifacts/job.xml \
+  --command "$PWD/.venv/bin/python" "$PWD/examples/retry_job/worker.py" stable_key
+```
+
+The stable key produces one output and exits `0`. Change `stable_key` to `unsafe`
+to see two committed outputs and exit `1`. For a negative control, add
+`--fault-mode noop` **before** `--command` to get exit `2` (missing witness).
+
+Use a trusted synthetic worker that follows the [worker protocol](docs/contract.md#worker-protocol).
+Choose either `--worker` for a bundled worker or `--command` for your own.
+Every argument after `--command` goes directly to the worker without a shell.
+Use absolute paths because each trial runs in a fresh directory with a minimal
+environment. Reports label the worker `custom` and omit the command line.
+
 ## Use in pytest
 
 Installing `.[test]` registers the `recovery` fixture:

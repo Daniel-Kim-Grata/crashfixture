@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import pytest
 
@@ -71,6 +73,110 @@ def test_cli_exit_contract(tmp_path, mode, fault_mode, expected_exit, status):
     )
     assert code == expected_exit
     assert json.loads(report.read_text())["trials"][0]["status"] == status
+
+
+@pytest.mark.parametrize(
+    ("mode", "fault_mode", "expected_exit", "status", "reasons"),
+    [
+        ("stable_key", "kill", 0, "pass", []),
+        ("unsafe", "kill", 1, "fail", ["duplicate_synthetic_effects"]),
+        ("stable_key", "noop", 2, "inconclusive", ["missing_fault_witness"]),
+    ],
+)
+def test_cli_runs_queued_job_adapter(
+    tmp_path, capsys, mode, fault_mode, expected_exit, status, reasons
+):
+    worker = Path(__file__).resolve().parents[1] / "examples" / "retry_job" / "worker.py"
+    report, junit = tmp_path / "trial.json", tmp_path / "trial.xml"
+    code = main(
+        [
+            "run",
+            "--boundary",
+            "after_effect",
+            "--fault-mode",
+            fault_mode,
+            "--workdir",
+            str(tmp_path / "runs"),
+            "--json",
+            str(report),
+            "--junit",
+            str(junit),
+            "--command",
+            sys.executable,
+            "-B",
+            str(worker),
+            "--",
+            mode,
+        ]
+    )
+    assert code == expected_exit
+    trial = json.loads(report.read_text())["trials"][0]
+    assert trial["name"] == f"custom.after_effect.{fault_mode}"
+    assert trial["status"] == status
+    assert trial["reasons"] == reasons
+    effect = trial["final_snapshot"]["effects"][0]
+    assert effect["effect_key"].startswith("report:weekly-report-001")
+    if fault_mode == "kill":
+        assert trial["fault"]["wait_returncode"] == -9
+        assert len(trial["attempts"]) == 2
+    suite = ET.parse(junit).getroot()
+    assert suite.find("testcase").get("name") == trial["name"]
+    assert suite.get("failures") == str(int(status == "fail"))
+    assert suite.get("errors") == str(int(status == "inconclusive"))
+    captured = capsys.readouterr()
+    output = captured.out + captured.err + report.read_text() + junit.read_text()
+    assert str(worker) not in output
+    assert mode not in captured.out + captured.err
+
+
+@pytest.mark.parametrize("option", ["--command", "--com"])
+def test_cli_preserves_adapter_arguments_that_look_like_options(tmp_path, option):
+    adapter = tmp_path / "check arguments.py"
+    adapter.write_text(
+        """import sys
+from crashfixture.workers import work
+assert sys.argv[1:] == ["--worker", "duplicate", "--json", "literal *", "--", "--help"]
+raise SystemExit(work("correct"))
+""",
+        encoding="utf-8",
+    )
+    code = main(
+        [
+            "run",
+            "--boundary",
+            "before_dispatch",
+            "--workdir",
+            str(tmp_path / "runs"),
+            f"{option}={sys.executable}",
+            str(adapter),
+            "--worker",
+            "duplicate",
+            "--json",
+            "literal *",
+            "--",
+            "--help",
+        ]
+    )
+    assert code == 0
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        ["--command"],
+        ["--command", ""],
+        ["--command", sys.executable, ""],
+        ["--command", "--worker", "correct"],
+        ["--worker", "correct", "--command", sys.executable],
+    ],
+)
+def test_cli_rejects_invalid_adapter_selection_before_running(tmp_path, selection):
+    workdir = tmp_path / "runs"
+    args = ["run", "--boundary", "after_effect", "--workdir", str(workdir)]
+    with pytest.raises(SystemExit) as exc:
+        main([*args, *selection])
+    assert exc.value.code == 2
+    assert not workdir.exists()
 
 
 def test_demo_checks_controls_and_emits_all_fourteen_trials(tmp_path):

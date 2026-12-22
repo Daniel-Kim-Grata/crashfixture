@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Run a trusted synthetic adapter with `crashfixture run --command PROGRAM [ARG ...]`
+  using the same verdicts, JSON and JUnit reports as bundled workers.
 - Report an inconclusive launch when worker pipe setup fails and close any
   descriptors opened before the failure.
 - Reject shared JSON and JUnit destinations instead of silently replacing JSON
