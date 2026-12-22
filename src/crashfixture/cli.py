@@ -56,11 +56,29 @@ def demo_cases() -> list[tuple[str, Scenario, str, Status]]:
     return cases
 
 
+def _split_adapter_args(argv: list[str]) -> tuple[list[str], list[str]]:
+    # Let argparse parse the program, including --command=PROGRAM and its
+    # long-option abbreviations. Keep the tail opaque: even REMAINDER treats
+    # a literal '--' specially and may echo later arguments in a usage error.
+    for index, token in enumerate(argv):
+        option, equals, _ = token.partition("=")
+        if option.startswith("--c") and "--command".startswith(option):
+            end = index + (1 if equals else 2)
+            return argv[:end], argv[end:]
+    return argv, []
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="action", required=True)
     single = subparsers.add_parser("run", help="one trial; exit 0=pass, 1=fail, 2=inconclusive")
-    single.add_argument("--worker", choices=MODES, default="correct")
+    worker = single.add_mutually_exclusive_group()
+    worker.add_argument("--worker", choices=MODES, help="bundled worker (default: correct)")
+    worker.add_argument(
+        "--command",
+        metavar="PROGRAM",
+        help="run a trusted synthetic adapter, passing all remaining arguments directly to it",
+    )
     single.add_argument("--boundary", choices=[b.value for b in Boundary], required=True)
     single.add_argument("--max-attempts", type=int, default=3)
     single.add_argument("--timeout", type=float, default=2.0)
@@ -72,12 +90,20 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--workdir", default="crashfixture-artifacts")
         command.add_argument("--json", dest="json_path")
         command.add_argument("--junit", dest="junit_path")
+    argv, adapter_args = _split_adapter_args(sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(argv)
+    adapter = None
     if args.json_path and args.junit_path:
         _validate_report_destinations(parser, args.json_path, args.junit_path)
     if args.action == "demo":
         cases = demo_cases()
     else:
+        mode = args.worker or "correct"
+        if args.command is not None:
+            adapter = [args.command, *adapter_args]
+            if not all(adapter):
+                single.error("--command requires a nonempty program and nonempty arguments")
+            mode = "custom"
         try:
             scenario = Scenario(
                 Boundary(args.boundary),
@@ -88,13 +114,13 @@ def main(argv: list[str] | None = None) -> int:
             )
         except ValueError as exc:
             parser.error(str(exc))
-        cases = [(args.worker, scenario, args.fault_mode, Status.PASS)]
+        cases = [(mode, scenario, args.fault_mode, Status.PASS)]
     harness = Harness(args.workdir)
     trials = []
     expected_match = True
     for mode, scenario, fault_mode, expected in cases:
         name = f"{mode}.{scenario.boundary.value}.{fault_mode}"
-        result = harness.run(worker_command(mode), scenario, fault_mode=fault_mode)
+        result = harness.run(adapter or worker_command(mode), scenario, fault_mode=fault_mode)
         trials.append((name, result))
         expected_match &= result.status is expected
         print(f"{name}: {result.status.value} {','.join(result.reasons)}".rstrip())
