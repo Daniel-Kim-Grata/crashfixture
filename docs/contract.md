@@ -3,8 +3,14 @@
 The public surface is `Harness(root).run(argv, Scenario, env=None,
 fault_mode="kill")`, `Result.require_pass()`, the pytest `recovery` fixture,
 `Ledger`, and `Probe.hit(Boundary)`. `fault_mode="noop"` is a conformance control.
-The CLI intentionally exposes only bundled synthetic workers; custom trusted
-workers use argv through Python.
+`crashfixture run` defaults to the bundled `correct` worker. Select another with
+`--worker`, or end the CLI options with `--command PROGRAM [ARG ...]` to run a
+trusted synthetic adapter. Supply nonempty arguments, including absolute paths
+for the executable and any files it needs. The worker runs in the trial
+directory with the same minimal environment as a Python harness call. Use
+`Harness.run(..., env=...)` if the adapter requires extra synthetic configuration.
+The CLI uses `custom.<boundary>.<fault_mode>` as the trial name for all such
+adapters. Keep separate reports for different runs.
 
 ## Worker protocol
 
