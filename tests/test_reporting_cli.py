@@ -120,7 +120,8 @@ def test_cli_runs_queued_job_adapter(
         assert trial["fault"]["wait_returncode"] == -9
         assert len(trial["attempts"]) == 2
     suite = ET.parse(junit).getroot()
-    assert suite.find("testcase").get("name") == trial["name"]
+    (case,) = suite.findall("testcase")
+    assert case.get("name") == trial["name"]
     assert suite.get("failures") == str(int(status == "fail"))
     assert suite.get("errors") == str(int(status == "inconclusive"))
     captured = capsys.readouterr()

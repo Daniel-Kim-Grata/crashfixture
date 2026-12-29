@@ -32,6 +32,7 @@ def test_real_crash_committed_state_and_fresh_process(recovery: Harness, boundar
     assert old.returncode == -signal.SIGKILL
     assert new.returncode == 0
     assert old.token != new.token
+    assert result.fault is not None
     assert result.fault.pid == old.pid
     assert result.fault.token == old.token
     assert result.fault.witnessed
@@ -107,14 +108,14 @@ def test_negative_controls_never_pass(recovery, boundary, control):
         result.require_pass()
 
 
-def test_cleanup_kill_cannot_witness_a_noop_actuator(recovery, monkeypatch):
+def test_cleanup_kill_cannot_witness_a_noop_actuator(recovery: Harness, monkeypatch):
     monkeypatch.setattr(subprocess.Popen, "send_signal", lambda *_args: None)
-    result = recovery.run(
-        worker_command("correct"), Scenario(Boundary.BEFORE_DISPATCH, timeout=0.4)
-    )
+    # The worker must reach the boundary before we can test a failed actuator.
+    result = recovery.run(worker_command("correct"), Scenario(Boundary.BEFORE_DISPATCH))
     assert result.status is Status.INCONCLUSIVE
     assert result.attempts[0].timed_out
     assert result.attempts[0].returncode == -9  # Cleanup really killed it.
+    assert result.fault is not None
     assert result.fault.sent_signal == 9  # Actuator claimed delivery.
     assert result.fault.wait_returncode is None  # Witness gate remains closed.
     assert not result.fault.witnessed
@@ -147,7 +148,7 @@ raise SystemExit(work('correct'))
     recovery.run(command, Scenario(Boundary.AFTER_EFFECT)).require_pass()
 
 
-def test_recovery_hang_fails_but_missing_trigger_is_inconclusive(recovery, tmp_path):
+def test_recovery_hang_fails_but_missing_trigger_is_inconclusive(recovery: Harness, tmp_path):
     command = custom_worker(
         tmp_path,
         """import os, time
@@ -158,13 +159,18 @@ if Ledger(os.environ['CRASHFIXTURE_DB']).snapshot()['tasks'][0]['attempts']:
 raise SystemExit(work('correct'))
 """,
     )
-    result = recovery.run(command, Scenario(Boundary.BEFORE_DISPATCH, timeout=0.4))
+    # The per-process timeout also covers startup of the first, healthy worker.
+    result = recovery.run(command, Scenario(Boundary.BEFORE_DISPATCH))
     assert result.status is Status.FAIL
+    assert result.fault is not None
     assert result.fault.witnessed
+    assert len(result.attempts) == 2
+    assert result.attempts[1].timed_out
     assert "recovery_timeout" in result.reasons
     command = custom_worker(tmp_path, "import time; time.sleep(60)")
     result = recovery.run(command, Scenario(Boundary.BEFORE_DISPATCH, timeout=0.2))
     assert result.status is Status.INCONCLUSIVE
+    assert result.fault is None
     assert result.attempts[0].timed_out
 
 
@@ -233,7 +239,7 @@ def test_spawn_error_is_inconclusive(recovery):
 @pytest.mark.parametrize("fail_on_second_pipe", [False, True])
 def test_pipe_setup_error_is_inconclusive(recovery, monkeypatch, fail_on_second_pipe):
     real_pipe = os.pipe
-    opened = []
+    opened: list[int] = []
 
     def pipe():
         if not fail_on_second_pipe or opened:
