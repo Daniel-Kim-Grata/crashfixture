@@ -3,14 +3,56 @@
 import json
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import concurrent_graph
 import graph_pilot
 import pytest
-from graph_evidence import inspect_graph
+from graph_evidence import expected_status, inspect_graph
+from worker import visible_status, write_json
 
 from crashfixture import Boundary, Scenario
+
+
+def test_concurrent_resumes_publish_complete_status(tmp_path, monkeypatch):
+    target = tmp_path / "workflow-status.json"
+    ready = Barrier(2, timeout=5)
+    replace = Path.replace
+
+    def publish(source, destination):
+        if destination == target:
+            ready.wait()  # Both writers have finished staging the same status.
+        return replace(source, destination)
+
+    monkeypatch.setattr(Path, "replace", publish)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writers = [pool.submit(visible_status, tmp_path, "acknowledged") for _ in range(2)]
+        for writer in writers:
+            writer.result()
+    assert json.loads(target.read_text()) == expected_status(hold=False)
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_failed_writer_preserves_visible_and_pending_status(tmp_path, monkeypatch):
+    target = tmp_path / "workflow-status.json"
+    visible_status(tmp_path, "reconciliation_hold")
+    previous = target.read_bytes()
+    replace = Path.replace
+
+    def publish(source, destination):
+        if destination == target:
+            # A second writer fails while the successful writer is ready to publish.
+            with pytest.raises(TypeError):
+                write_json(target, {"phase": object()})
+            assert target.read_bytes() == previous
+        return replace(source, destination)
+
+    monkeypatch.setattr(Path, "replace", publish)
+    visible_status(tmp_path, "acknowledged")
+    assert json.loads(target.read_text()) == expected_status(hold=False)
+    assert list(tmp_path.iterdir()) == [target]
 
 
 def test_full_graph_and_concurrent_calibration(tmp_path):

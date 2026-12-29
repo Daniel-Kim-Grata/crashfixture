@@ -36,7 +36,7 @@ Each invocation creates a fresh `run-*` directory and starts `latest.json` with
 `calibration_passed=false`. Exit 0 means all thirteen expected outcomes matched;
 exit 1 means a calibration mismatch; exit 2 means a dependency/execution error.
 Expected broken cases remain failures in the JSON. A passed hold remains business
-incomplete. Pytest JUnit records the twelve regression tests, including assertions
+incomplete. Pytest JUnit records the fourteen regression tests, including assertions
 that broken trials fail and missing evidence stays inconclusive; it does not
 turn those trial verdicts into successful recovery claims.
 
@@ -94,15 +94,17 @@ modeled provider capability. There is no general exactly-once claim.
 ## Finite validation boundary
 
 The pilot has 13 cases, 12 witnessed initial SIGKILLs, 28 total subprocess
-launches, and two independent lock-contention witnesses. The twelve opt-in checks
-exercise this calibration plus wrong saved scope/task errors, missing receipts,
+launches, and two independent lock-contention witnesses. The opt-in checks
+exercise this calibration plus concurrent status publication, failed writes
+during publication, wrong saved scope/task errors, missing receipts,
 strict boolean outcomes, unobserved writers, wrong contender checkpoint, wrong
 visible ticket, lost reconciliation action, absent physical lock evidence, and
 exhaustive owned-group/descriptor cleanup after a mocked reap failure.
 All effects are local SQLite rows for one synthetic ticket.
 
-Local execution is validated only on macOS/Python 3.10.7 with these pins. Linux,
-other Python versions, hosted runners, Postgres and other savers, async/delta
+The original calibration ran on macOS/Python 3.10.7. The expanded checks ran
+locally on Linux/Python 3.12.14 with the same pins. Other Python versions,
+hosted runners, Postgres and other savers, async/delta
 checkpoints, pending writes, parallel nodes, subgraphs, multiple tickets, power
 loss, external provider semantics, and crashes inside SQLite transactions or
 between provider commit and the cooperative mirror remain unrun. This is not a
