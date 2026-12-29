@@ -11,7 +11,7 @@ import concurrent_graph
 import graph_pilot
 import pytest
 from graph_evidence import expected_status, inspect_graph
-from worker import visible_status
+from worker import visible_status, write_json
 
 from crashfixture import Boundary, Scenario
 
@@ -31,6 +31,26 @@ def test_concurrent_resumes_publish_complete_status(tmp_path, monkeypatch):
         writers = [pool.submit(visible_status, tmp_path, "acknowledged") for _ in range(2)]
         for writer in writers:
             writer.result()
+    assert json.loads(target.read_text()) == expected_status(hold=False)
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_failed_writer_preserves_visible_and_pending_status(tmp_path, monkeypatch):
+    target = tmp_path / "workflow-status.json"
+    visible_status(tmp_path, "reconciliation_hold")
+    previous = target.read_bytes()
+    replace = Path.replace
+
+    def publish(source, destination):
+        if destination == target:
+            # A second writer fails while the successful writer is ready to publish.
+            with pytest.raises(TypeError):
+                write_json(target, {"phase": object()})
+            assert target.read_bytes() == previous
+        return replace(source, destination)
+
+    monkeypatch.setattr(Path, "replace", publish)
+    visible_status(tmp_path, "acknowledged")
     assert json.loads(target.read_text()) == expected_status(hold=False)
     assert list(tmp_path.iterdir()) == [target]
 
