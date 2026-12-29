@@ -22,13 +22,18 @@ CONFIG = {"configurable": {"thread_id": TICKET["id"], "checkpoint_ns": ""}}
 
 
 def write_json(path, value):
-    temporary = path.with_suffix(".tmp")
-    with temporary.open("w") as stream:
-        json.dump(value, stream, sort_keys=True)
-        stream.write("\n")
-        stream.flush()
-        os.fsync(stream.fileno())
-    temporary.replace(path)
+    # Concurrent resumes can both publish workflow-status.json.
+    temporary = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
+    stream = temporary.open("x")
+    try:
+        with stream:
+            json.dump(value, stream, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def read_saver(root):
